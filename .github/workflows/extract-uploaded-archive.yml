@@ -1,0 +1,42 @@
+name: Extract uploaded archive
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/extract-uploaded-archive.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract validated files without running their contents
+        shell: bash
+        run: |
+          python - <<'PY'
+          import zipfile, pathlib, hashlib
+          archive=pathlib.Path("epicgift.app.zip")
+          assert hashlib.sha1(b"blob "+str(archive.stat().st_size).encode()+b"\0"+archive.read_bytes()).hexdigest()=="1b76d182d3c349272fefccc0fbaaf205caff78ad"
+          excluded={"api.epicgift.app/config.txt","epicgift.app/_rendered_dom.html","api.epicgift.app/user.json","epicgift.app/api/gift/top-live-unboxed.json","epicgift.app/api/user/info.json","api.epicgift.app/ton/proof-payload.json"}
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              entries=[i for i in z.infolist() if not i.is_dir() and i.filename not in excluded]
+              assert len(entries)==163
+              for i in entries:
+                  p=pathlib.PurePosixPath(i.filename)
+                  assert not p.is_absolute() and ".." not in p.parts and p.parts[0] in ("epicgift.app","api.epicgift.app")
+                  dest=pathlib.Path(*p.parts)
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_bytes(z.read(i))
+              for i in entries:
+                  assert pathlib.Path(i.filename).read_bytes()==z.read(i)
+          print("Verified 163 files")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- epicgift.app api.epicgift.app
+          git rm -- epicgift.app.zip
+          git diff --cached --quiet || git commit -m "Extract 163 archive files into original directories"
+          git push origin HEAD:main
