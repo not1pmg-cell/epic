@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <!-- maximum-scale=1 also stops iOS auto-zoom on <16px input focus; desktop
+         browser zoom (Ctrl +/-) is unaffected by the viewport meta -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"/>
+    <meta name="theme-color" content="#121212"/>
+    <title>Epic Gift</title>
+    <style>
+      /* Prevent white flash on load */
+      html, body {
+        background-color: #121212;
+        margin: 0;
+        padding: 0;
+        /* Blocks pinch/double-tap zoom in engines that ignore user-scalable=no;
+           pan-x pan-y keeps normal scrolling */
+        touch-action: pan-x pan-y;
+      }
+    </style>
+    <!-- Above-the-fold home banner art: start fetching in parallel with the JS
+         boot so the cards don't pop in late on cold mobile caches. URLs (incl.
+         ?v=) must match PlayHubBanner exactly or the preload is wasted. -->
+    <link rel="preload" as="image" href="/assets/play-hub/home-hub-bg.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/play-hub/home-card-upgrade.webp?v=5" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/play-hub/home-card-plinko.webp?v=5" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/play-hub/home-card-mines.webp?v=3" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/play-hub/hub-mines-gem.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/play-hub/hub-mines-tnt.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/pvp/home-pvp-bg.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/pvp/home-pvp-solo.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/pvp/home-pvp-team.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/pvp/home-pvp-burst.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/pvp/home-pvp-halo.webp" fetchpriority="low"/>
+    <link rel="preload" as="image" href="/assets/pvp/home-pvp-champion.webp" fetchpriority="low"/>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script>
+      /* Set Telegram background color immediately, and disable swipe-down-to-
+         collapse before the SDK/React bundle loads — init.ts does this too,
+         but this closes the gap while the bundle is still fetching (EPG-97). */
+      try {
+        if (window.Telegram?.WebApp) {
+          window.Telegram.WebApp.setBackgroundColor('#121212');
+          window.Telegram.WebApp.setHeaderColor('#242424');
+          window.Telegram.WebApp.disableVerticalSwipes?.();
+        }
+      } catch (e) {}
+    </script>
+    <script>
+      /* Bootstrap watchdog + error beacon. Lives outside the app bundle so it
+         still runs when the bundle fails to load/execute (black screen). */
+      (function () {
+        var PROD = /(^|\.)epicgift\.app$/.test(location.hostname);
+        var BEACON = 'https://api.epicgift.app/client-error';
+        function beacon(type, extra) {
+          if (!PROD) return;
+          try {
+            var p = { type: type, url: location.href.split('#')[0], ua: navigator.userAgent, ts: Date.now() };
+            if (extra) for (var k in extra) p[k] = extra[k];
+            var body = JSON.stringify(p);
+            if (navigator.sendBeacon) navigator.sendBeacon(BEACON, body);
+            else fetch(BEACON, { method: 'POST', body: body, keepalive: true });
+          } catch (e) {}
+        }
+        /* JS errors during boot: first 15s only, max 2 beacons, deduped by message */
+        var jsSent = 0, jsSeen = {}, t0 = Date.now();
+        function jsBeacon(type, msg, src, line, col, stack) {
+          if (Date.now() - t0 > 15000 || jsSent >= 2) return;
+          msg = String(msg || '').slice(0, 300);
+          if (jsSeen[msg]) return;
+          jsSeen[msg] = 1;
+          jsSent++;
+          beacon(type, {
+            msg: msg,
+            src: src ? String(src).slice(0, 300) : undefined,
+            line: line || undefined,
+            col: col || undefined,
+            stack: stack ? String(stack).slice(0, 1200) : undefined
+          });
+        }
+        window.addEventListener('error', function (e) {
+          var t = e && e.target;
+          if (t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) {
+            if (t.tagName === 'LINK' && t.getAttribute('as') === 'image') return; // art preloads aren't boot failures
+            var src = String(t.src || t.href || '');
+            if (src.indexOf('/assets/') === -1) return; // only our app bundle/styles
+            beacon('asset_load_error', { src: src.slice(0, 300) });
+            return;
+          }
+          if (e && e.message) jsBeacon('js_error', e.message, e.filename, e.lineno, e.colno, e.error && e.error.stack);
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason;
+          jsBeacon('unhandled_rejection', r && r.message ? r.message : r, null, null, null, r && r.stack);
+        });
+        function showFallback() {
+          var root = document.getElementById('root');
+          if (!root) return;
+          root.innerHTML =
+            '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#121212;color:#fff;font-family:-apple-system,system-ui,sans-serif;padding:24px;text-align:center">' +
+              '<div style="max-width:300px">' +
+                '<div style="font-size:44px;margin-bottom:16px">🚀</div>' +
+                '<div style="font-size:16px;font-weight:600;margin-bottom:8px">Couldn’t load Epic Gift</div>' +
+                '<div style="font-size:13px;color:#9a9a9a;margin-bottom:20px">Check your connection and try again. If it keeps happening, fully close Telegram and reopen.</div>' +
+                '<button id="eg-retry" style="background:#8774E1;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-size:14px;font-weight:600">Reload</button>' +
+              '</div>' +
+            '</div>';
+          var b = document.getElementById('eg-retry');
+          if (b) b.addEventListener('click', function () { try { sessionStorage.removeItem('__eg_boot_reloaded'); } catch (e) {} location.reload(); });
+        }
+        function check() {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount > 0) {
+            try { sessionStorage.removeItem('__eg_boot_reloaded'); } catch (e) {}
+            return; // app rendered something
+          }
+          var canReload = false;
+          try {
+            if (!sessionStorage.getItem('__eg_boot_reloaded')) {
+              sessionStorage.setItem('__eg_boot_reloaded', '1');
+              canReload = true; // guard persisted -> safe to reload exactly once
+            }
+          } catch (e) { /* storage blocked -> skip reload to avoid a loop */ }
+          if (canReload) {
+            beacon('bootstrap_timeout', { action: 'reload' });
+            location.reload();
+            return;
+          }
+          beacon('bootstrap_timeout', { action: 'fallback' });
+          showFallback();
+        }
+        // Schedule off the script itself, not 'load' — a hung resource can prevent
+        // 'load' from ever firing, which is exactly the black-screen case to catch.
+        setTimeout(check, 10000);
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/main-B2YQLeP9.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/main-BGMrFd4c.css">
+  </head>
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-FFB44EBR21"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-FFB44EBR21');
+  </script>
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"dc5c6773cfec4586ba573f29c215c8f2","spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
